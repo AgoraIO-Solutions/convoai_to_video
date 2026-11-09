@@ -18,59 +18,65 @@ import (
 // not "unspecified" (which is 2). So an unset ColorSpace tells every receiver
 // that the three I420 planes are Green, Blue and Red.
 //
-// What that costs depends on the codec, and both halves were measured in a
-// browser rather than reasoned about:
+// # Why the default names BT.601 limited rather than "unspecified"
 //
-//   - H264/VP8: matrix 0 is a legal but false statement, so the picture goes
-//     green -- and only once something honours it. Hardware decoders commonly
-//     ignore the signalled matrix, so the fault appears when a renegotiation
-//     drops the decoder to its software path, which is why it showed up on
-//     mute rather than at the start of the call.
-//   - AV1: matrix 0 is not merely wrong, it is **non-conformant**. The AV1
-//     spec requires 4:4:4 when matrix_coefficients is MC_IDENTITY (0), and
-//     this publisher sends I420, which is 4:2:0. Chrome tolerates the invalid
-//     stream and renders GBR immediately; a stricter decoder may refuse it
-//     outright.
+// An earlier version of this file declared 2 ("unspecified") for everything,
+// on the argument that this process is handed raw I420 and should not guess.
+// That was the wrong lesson, and the correction was measured rather than
+// reasoned about, in Chrome 150 with a hardware H264 decoder available. With
+// nothing declared, the browser's two decoder paths guess differently: the
+// hardware path renders untagged I420 as BT.601 limited and ignores colour
+// tags entirely; the software path renders untagged I420 as BT.709 limited and
+// follows tags. A mute/unmute renegotiation rebuilds the decoder, and when the
+// rebuild lands on the other path the skin and lipstick change colour mid-call.
+// "Unspecified" does not avoid the guess; it hands it to two receivers that
+// guess differently.
 //
-// The value below is **2, unspecified**, for every codec, and that is
-// deliberate. This process is handed raw I420 and has no idea what colour
-// space it is in; naming one is a guess. "Unspecified" tells the receiver to
-// apply its own default, which is what it was already doing while the frames
-// were untagged -- so the green goes away and nothing else about the picture
-// changes. Measured on 640x360 content, declaring BT.709 against a receiver
-// defaulting to BT.601 moved mean luma by -3.3 and the green channel by -4.2,
-// which looks like the picture quietly getting darker. Unspecified cannot be
-// wrong in that way, because it claims nothing.
+// Declaring what the pixels actually are ends that. I420 produced from RGB by
+// libyuv or ffmpeg with default coefficients -- which is what this publisher's
+// own test data is, and what most RGB-to-I420 conversions produce at any
+// resolution -- is BT.601 limited range. Declared as such, the tag-following
+// path renders exactly what the tag-ignoring path already rendered, and the
+// decoder rebuild changes nothing visible. The same measurement showed the two
+// alternatives failing: declaring BT.709 moved nothing (the data is not 709,
+// and the one path that reads the tag already assumed it), and declaring full
+// range darkened the whole picture on the path that believed it while the
+// other path ignored it, so the mismatch got larger.
+//
+// The tuple below is (primaries 2, transfer 2, matrix 5, range 1). Matrix 5
+// (BT.470BG) and 6 (SMPTE 170M) carry the same BT.601 coefficients and were
+// measured to render identically; 5 is used because the Go SDK's own README
+// recommends exactly this tuple. Primaries and transfer stay unspecified: the
+// browsers' YUV-to-RGB conversion is driven by matrix and range, and this
+// process cannot know a source's primaries or transfer curve.
+//
+// # When to override it
+//
+// If your frames are genuinely something else -- Y'CbCr you converted yourself
+// with BT.709 coefficients, or full-range data -- declare that instead, with
+// the flags or the AVATAR_COLOR_* environment variables. The rule is that the
+// declaration must match the data, not the resolution: a 1080p frame converted
+// with libyuv defaults is still BT.601 limited. Declaring a matrix the data
+// does not have is the one way this code makes a picture worse.
 //
 // # On the AV1 recommendation in the Go SDK README
 //
 // That README ("How to Encode with AV1 and Remain Compatible with Web
-// Decoding") asks for (PrimariesId 2, TransferId 2, MatrixId 5, RangeId 1) and
-// says that without it "Web decoding of AV1 video stream will not work". We
-// could not reproduce that: AV1 published with everything unspecified decodes
-// and renders correctly in Chrome (Web SDK 4.24.9), including across the
-// mute/unmute renegotiation. The failure that recommendation describes is
-// almost certainly the zero value -- matrix 0, the non-conformant case above
-// -- for which (2,2,5,1) is *a* fix rather than *the* fix.
-//
-// So this file does not branch on codec. If a receiver is ever reported
-// failing to decode AV1, that tuple is the first thing to try; it is a
-// conformant alternative, not a contradiction. Do not reintroduce the branch
-// on the strength of the README alone -- it asserts a matrix and a range for
-// pixel data this process never inspected, which is the one way this code can
-// make a picture worse.
-//
-// Override these only if you genuinely know what your source is. If you do,
-// declaring it is better than leaving it to a guess.
+// Decoding") asks for (PrimariesId 2, TransferId 2, MatrixId 5, RangeId 1).
+// This file declares the same tuple for every codec, so there is nothing to
+// branch on. For AV1 it is also the conformant choice: the AV1 spec requires
+// 4:4:4 when matrix_coefficients is MC_IDENTITY (0), and this publisher sends
+// I420 (4:2:0), so the zero value is not merely wrong there but non-conformant.
 var videoColorSpace = defaultColorSpace()
 
 // defaultColorSpace is the colour space to publish when the caller has not
-// named one. See the comment above for why it says "unspecified" rather than
-// naming a matrix, and why it is the same for H264, VP8 and AV1.
+// named one: BT.601 coefficients, limited range, primaries and transfer
+// unspecified. See the comment above for the measurement behind it, and why it
+// is the same for H264, VP8 and AV1.
 func defaultColorSpace() agoraservice.ColorSpaceType {
 	return agoraservice.ColorSpaceType{
-		RangeId:     0, // unspecified
-		MatrixId:    2, // unspecified -- NOT 0, which means GBR
+		RangeId:     1, // limited (broadcast) range
+		MatrixId:    5, // BT.470BG = BT.601 coefficients -- NOT 0, which means GBR
 		PrimariesId: 2, // unspecified
 		TransferId:  2, // unspecified
 	}

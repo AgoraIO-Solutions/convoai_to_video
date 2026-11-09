@@ -184,10 +184,10 @@ func main() {
 	// Env defaults, so a wrapper that spawns this process without knowing about
 	// these flags can still set them; an explicit flag still wins.
 	cs := defaultColorSpace()
-	colorMatrixFlag := flag.Int("colorMatrix", envInt("AVATAR_COLOR_MATRIX", cs.MatrixId), "H.273 matrix coefficients (2=unspecified and the default, 1=BT.709, 5=BT.470BG/601; never 0, which means GBR)")
-	colorRangeFlag := flag.Int("colorRange", envInt("AVATAR_COLOR_RANGE", cs.RangeId), "colour range (0=unspecified and the default, 1=limited/broadcast, 2=full)")
-	colorPrimariesFlag := flag.Int("colorPrimaries", envInt("AVATAR_COLOR_PRIMARIES", cs.PrimariesId), "H.273 colour primaries (2=unspecified and the default, 1=BT.709)")
-	colorTransferFlag := flag.Int("colorTransfer", envInt("AVATAR_COLOR_TRANSFER", cs.TransferId), "H.273 transfer characteristics (2=unspecified and the default, 1=BT.709)")
+	colorMatrixFlag := flag.Int("colorMatrix", envInt("AVATAR_COLOR_MATRIX", cs.MatrixId), "H.273 matrix coefficients (5=BT.601/BT.470BG and the default, 6=BT.601/SMPTE 170M, 1=BT.709, 2=unspecified, 0=GBR -- see colorspace.go)")
+	colorRangeFlag := flag.Int("colorRange", envInt("AVATAR_COLOR_RANGE", cs.RangeId), "colour range (1=limited/broadcast and the default, 2=full, 0=unspecified)")
+	colorPrimariesFlag := flag.Int("colorPrimaries", envInt("AVATAR_COLOR_PRIMARIES", cs.PrimariesId), "H.273 colour primaries (2=unspecified and the default, 1=BT.709, 5/6=BT.601)")
+	colorTransferFlag := flag.Int("colorTransfer", envInt("AVATAR_COLOR_TRANSFER", cs.TransferId), "H.273 transfer characteristics (2=unspecified and the default, 1=BT.709, 6=BT.601)")
 
 	flag.Parse()
 

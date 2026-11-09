@@ -106,7 +106,7 @@ https://webdemo.agora.io/basicVideoCall/index.html
 
 Use your App ID and Channel Name to join the stream.
 
-## Colour space — set it, or the picture goes green
+## Colour space — declare what the pixels are, or the picture changes colour
 
 `ExternalVideoFrame.ColorSpace` is a **struct**, so omitting it does not mean
 "unspecified". Go zero-values it and the SDK copies all four fields to the native
@@ -124,8 +124,8 @@ extFrame := &agoraservice.ExternalVideoFrame{
     Height:    int(height),
     Timestamp: timestampMs,
     ColorSpace: agoraservice.ColorSpaceType{
-        RangeId:     0, // unspecified
-        MatrixId:    2, // unspecified -- NOT 0, which means GBR
+        RangeId:     1, // limited (broadcast) range
+        MatrixId:    5, // BT.601 coefficients (BT.470BG) -- NOT 0, which means GBR
         PrimariesId: 2, // unspecified
         TransferId:  2, // unspecified
     },
@@ -133,23 +133,36 @@ extFrame := &agoraservice.ExternalVideoFrame{
 rtcConnection.PushVideoFrame(extFrame)
 ```
 
-`2` means "unspecified", so the receiver applies its own default — which is what it
-was already doing while the frames were untagged. Naming a real matrix instead is a
-guess about pixel data this process never inspected, and when the guess disagrees
-with the receiver's default it darkens the picture (measured at −3.3 luma and −4.2
-green on 640×360 content). Only declare one if you actually know your source.
+**Why BT.601 limited and not "unspecified".** I420 produced from RGB by libyuv or
+ffmpeg with default coefficients is BT.601 limited range, at any resolution, and that
+is what this publisher's test data and most RGB-to-I420 conversions are. Leaving the
+tag "unspecified" does not avoid a guess; it hands the guess to the receiver, and a
+browser's two H264 decoder paths guess differently. Measured in Chrome 150 with a
+hardware decoder available: the hardware path renders untagged I420 as BT.601 limited
+and ignores colour tags; the software path renders it as BT.709 limited and follows
+tags. A mute/unmute renegotiation rebuilds the decoder, and when the rebuild lands on
+the other path the skin and lipstick change colour mid-call. Declared BT.601 limited,
+the tag-following path renders what the tag-ignoring path already renders, and the
+rebuild changes nothing visible. Declaring BT.709 instead moved nothing (the data is
+not 709), and declaring full range darkened the whole picture on the path that
+believed it — both measured.
 
-What goes wrong without it differs by codec, and both were measured in a browser:
+If your frames genuinely are something else — Y'CbCr you converted yourself with
+BT.709 coefficients, or full-range data — declare that. The declaration must match the
+data, not the resolution. Declaring a matrix the data does not have is the one way this
+code makes a picture worse.
+
+What goes wrong with the zero value differs by codec, and both were measured in a browser:
 
 | Codec | With matrix 0 (unset) |
 | --- | --- |
-| H264 / VP8 | A legal but false statement, so the picture goes green — and only once something honours it. Hardware decoders usually ignore the signalled matrix, so it appears when a renegotiation drops the decoder to its software path. That is why it shows up on mute rather than at the start of a call. |
-| AV1 | Not merely wrong but **non-conformant**: the AV1 spec requires 4:4:4 when `matrix_coefficients` is `MC_IDENTITY` (0), and this publisher sends I420 (4:2:0). Chrome tolerates the invalid stream and renders GBR immediately; a stricter decoder may refuse it. |
+| H264 / VP8 | A legal but false statement, so the picture goes green — and only once something honours it. Hardware decoders usually ignore the signalled matrix, so it appears when a renegotiation drops the decoder to its software path, which is why it showed up on mute rather than at the start of the call. |
+| AV1 | Not merely wrong but **non-conformant**: the AV1 spec requires 4:4:4 when `matrix_coefficients` is `MC_IDENTITY` (0), and this publisher sends I420 (4:2:0). Chrome tolerates the invalid stream and renders GBR immediately; a stricter decoder may refuse it outright. |
 
 The publisher logs what it declared, so you can check without a wire probe:
 
 ```
-Declared colour space: matrix=2 range=0 primaries=2 transfer=2 (codec=AV1; ...)
+Declared colour space: matrix=5 range=1 primaries=2 transfer=2 (codec=H264; ...)
 ```
 
 Override with `-colorMatrix` / `-colorRange` / `-colorPrimaries` / `-colorTransfer`,
@@ -158,14 +171,10 @@ or the `AVATAR_COLOR_*` environment variables.
 ### On the AV1 note in the Go SDK README
 
 The Go SDK's own README asks for `(PrimariesId 2, TransferId 2, MatrixId 5, RangeId 1)`
-for AV1 and says web decoding "will not work" without it. We could not reproduce that:
-AV1 with everything unspecified decodes and renders correctly in Chrome (Web SDK
-4.24.9), including across a mute/unmute renegotiation. The failure that note describes
-is almost certainly the zero value — matrix 0, the non-conformant case above — for
-which `(2,2,5,1)` is *a* conformant fix rather than the only one.
-
-If a receiver is ever reported failing to decode AV1, that tuple is the first thing to
-try. It is an alternative, not a contradiction.
+for AV1 and says web decoding "will not work" without it. The failure it describes is
+almost certainly the zero value — matrix 0, the non-conformant case above. This
+publisher now declares that same tuple for every codec, so there is nothing to branch
+on and nothing to try separately for AV1.
 
 The same SDK note adds that with RTC SDK `tag=163`, a non-nil `MetadataBuffer` carrying
 SEI also stops the web client decoding AV1. This publisher never sets one. Unlike
