@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"go-publish-video/ipc/ipcgen"
 	flatbuffers "github.com/google/flatbuffers/go"
+	"go-publish-video/ipc/ipcgen"
 )
 
 type ParentController struct {
@@ -30,49 +30,49 @@ type ParentController struct {
 	wg           sync.WaitGroup
 
 	// Media configuration
-	audioFile      string
-	videoFile      string
-	sampleRate     int
-	audioChannels  int
-	videoWidth     int
-	videoHeight    int
-	frameRate      int
-	videoBitrate   int
+	audioFile       string
+	videoFile       string
+	sampleRate      int
+	audioChannels   int
+	videoWidth      int
+	videoHeight     int
+	frameRate       int
+	videoBitrate    int
 	minVideoBitrate int
-	videoCodec     string
+	videoCodec      string
 }
 
 func NewParentController(opts *Options) *ParentController {
 	return &ParentController{
-		logger:         log.New(os.Stderr, "[parent] ", log.LstdFlags|log.Lshortfile),
-		shutdownChan:   make(chan struct{}),
-		audioFile:      opts.AudioFile,
-		videoFile:      opts.VideoFile,
-		sampleRate:     opts.SampleRate,
-		audioChannels:  opts.AudioChannels,
-		videoWidth:     opts.VideoWidth,
-		videoHeight:    opts.VideoHeight,
-		frameRate:      opts.FrameRate,
-		videoBitrate:   opts.VideoBitrate,
+		logger:          log.New(os.Stderr, "[parent] ", log.LstdFlags|log.Lshortfile),
+		shutdownChan:    make(chan struct{}),
+		audioFile:       opts.AudioFile,
+		videoFile:       opts.VideoFile,
+		sampleRate:      opts.SampleRate,
+		audioChannels:   opts.AudioChannels,
+		videoWidth:      opts.VideoWidth,
+		videoHeight:     opts.VideoHeight,
+		frameRate:       opts.FrameRate,
+		videoBitrate:    opts.VideoBitrate,
 		minVideoBitrate: opts.MinVideoBitrate,
-		videoCodec:     opts.VideoCodec,
+		videoCodec:      opts.VideoCodec,
 	}
 }
 
 type Options struct {
-	AppID          string
-	ChannelName    string
-	UserID         string
-	Token          string
-	AudioFile      string
-	VideoFile      string
-	SampleRate     int
-	AudioChannels  int
-	VideoWidth     int
-	VideoHeight    int
-	FrameRate      int
-	VideoCodec     string
-	VideoBitrate   int
+	AppID           string
+	ChannelName     string
+	UserID          string
+	Token           string
+	AudioFile       string
+	VideoFile       string
+	SampleRate      int
+	AudioChannels   int
+	VideoWidth      int
+	VideoHeight     int
+	FrameRate       int
+	VideoCodec      string
+	VideoBitrate    int
 	MinVideoBitrate int
 	EnableStringUID bool
 }
@@ -205,7 +205,7 @@ func (p *ParentController) readChildMessages() {
 
 func (p *ParentController) handleChildMessage(msgBuf []byte) {
 	msg := ipcgen.GetRootAsIPCMessage(msgBuf, 0)
-	
+
 	msgType := msg.MessageType()
 
 	switch msgType {
@@ -231,7 +231,7 @@ func (p *ParentController) handleChildMessage(msgBuf []byte) {
 				p.mu.Unlock()
 			}
 		}
-		
+
 	case ipcgen.MessageTypeLOG_RESPONSE:
 		// Get payload bytes
 		payloadLen := msg.PayloadLength()
@@ -240,16 +240,16 @@ func (p *ParentController) handleChildMessage(msgBuf []byte) {
 			for i := 0; i < payloadLen; i++ {
 				payloadBytes[i] = byte(msg.Payload(i))
 			}
-			
+
 			// Parse LogResponsePayload
 			logMsg := ipcgen.GetRootAsLogResponsePayload(payloadBytes, 0)
 			p.logger.Printf("[child-%s] %s",
 				ipcgen.EnumNamesLogLevel[logMsg.Level()],
 				string(logMsg.Message()))
 		}
-		
+
 	default:
-		p.logger.Printf("Received unexpected message type from child: %s (value: %d)", 
+		p.logger.Printf("Received unexpected message type from child: %s (value: %d)",
 			ipcgen.EnumNamesMessageType[msgType], msgType)
 	}
 }
@@ -276,34 +276,28 @@ func (p *ParentController) sendMessage(msgBytes []byte) error {
 func (p *ParentController) SendVideoFrame(data []byte, timestampNano int64) error {
 	// First create the MediaSamplePayload
 	innerBuilder := flatbuffers.NewBuilder(len(data) + 64)
-	
+
 	// Create data vector for MediaSamplePayload
-	ipcgen.MediaSamplePayloadStartDataVector(innerBuilder, len(data))
-	for i := len(data) - 1; i >= 0; i-- {
-		innerBuilder.PrependByte(data[i])
-	}
-	dataOffset := innerBuilder.EndVector(len(data))
-	
+	// One bulk copy. Prepending byte by byte costs ~1.4M calls per 720p frame
+	// and capped the stream well below 30 fps before the encoder saw a frame.
+	dataOffset := innerBuilder.CreateByteVector(data)
+
 	// Create MediaSamplePayload
 	ipcgen.MediaSamplePayloadStart(innerBuilder)
 	ipcgen.MediaSamplePayloadAddData(innerBuilder, dataOffset)
 	ipcgen.MediaSamplePayloadAddTimestampUnixNano(innerBuilder, timestampNano)
 	mediaSampleOffset := ipcgen.MediaSamplePayloadEnd(innerBuilder)
 	innerBuilder.Finish(mediaSampleOffset)
-	
+
 	// Get the serialized MediaSamplePayload bytes
 	mediaSampleBytes := innerBuilder.FinishedBytes()
-	
+
 	// Now create the outer IPCMessage with the MediaSamplePayload bytes as payload
 	outerBuilder := flatbuffers.NewBuilder(len(mediaSampleBytes) + 64)
-	
+
 	// Create payload vector for IPCMessage
-	ipcgen.IPCMessageStartPayloadVector(outerBuilder, len(mediaSampleBytes))
-	for i := len(mediaSampleBytes) - 1; i >= 0; i-- {
-		outerBuilder.PrependByte(mediaSampleBytes[i])
-	}
-	payloadOffset := outerBuilder.EndVector(len(mediaSampleBytes))
-	
+	payloadOffset := outerBuilder.CreateByteVector(mediaSampleBytes)
+
 	// Create IPCMessage
 	ipcgen.IPCMessageStart(outerBuilder)
 	ipcgen.IPCMessageAddMessageType(outerBuilder, ipcgen.MessageTypeWRITE_VIDEO_SAMPLE_COMMAND)
@@ -311,41 +305,35 @@ func (p *ParentController) SendVideoFrame(data []byte, timestampNano int64) erro
 	ipcgen.IPCMessageAddPayload(outerBuilder, payloadOffset)
 	msg := ipcgen.IPCMessageEnd(outerBuilder)
 	outerBuilder.Finish(msg)
-	
+
 	return p.sendMessage(outerBuilder.FinishedBytes())
 }
 
 func (p *ParentController) SendAudioFrame(data []byte, timestampNano int64) error {
 	// First create the MediaSamplePayload
 	innerBuilder := flatbuffers.NewBuilder(len(data) + 64)
-	
+
 	// Create data vector for MediaSamplePayload
-	ipcgen.MediaSamplePayloadStartDataVector(innerBuilder, len(data))
-	for i := len(data) - 1; i >= 0; i-- {
-		innerBuilder.PrependByte(data[i])
-	}
-	dataOffset := innerBuilder.EndVector(len(data))
-	
+	// One bulk copy. Prepending byte by byte costs ~1.4M calls per 720p frame
+	// and capped the stream well below 30 fps before the encoder saw a frame.
+	dataOffset := innerBuilder.CreateByteVector(data)
+
 	// Create MediaSamplePayload
 	ipcgen.MediaSamplePayloadStart(innerBuilder)
 	ipcgen.MediaSamplePayloadAddData(innerBuilder, dataOffset)
 	ipcgen.MediaSamplePayloadAddTimestampUnixNano(innerBuilder, timestampNano)
 	mediaSampleOffset := ipcgen.MediaSamplePayloadEnd(innerBuilder)
 	innerBuilder.Finish(mediaSampleOffset)
-	
+
 	// Get the serialized MediaSamplePayload bytes
 	mediaSampleBytes := innerBuilder.FinishedBytes()
-	
+
 	// Now create the outer IPCMessage with the MediaSamplePayload bytes as payload
 	outerBuilder := flatbuffers.NewBuilder(len(mediaSampleBytes) + 64)
-	
+
 	// Create payload vector for IPCMessage
-	ipcgen.IPCMessageStartPayloadVector(outerBuilder, len(mediaSampleBytes))
-	for i := len(mediaSampleBytes) - 1; i >= 0; i-- {
-		outerBuilder.PrependByte(mediaSampleBytes[i])
-	}
-	payloadOffset := outerBuilder.EndVector(len(mediaSampleBytes))
-	
+	payloadOffset := outerBuilder.CreateByteVector(mediaSampleBytes)
+
 	// Create IPCMessage
 	ipcgen.IPCMessageStart(outerBuilder)
 	ipcgen.IPCMessageAddMessageType(outerBuilder, ipcgen.MessageTypeWRITE_AUDIO_SAMPLE_COMMAND)
@@ -353,7 +341,7 @@ func (p *ParentController) SendAudioFrame(data []byte, timestampNano int64) erro
 	ipcgen.IPCMessageAddPayload(outerBuilder, payloadOffset)
 	msg := ipcgen.IPCMessageEnd(outerBuilder)
 	outerBuilder.Finish(msg)
-	
+
 	return p.sendMessage(outerBuilder.FinishedBytes())
 }
 
@@ -425,7 +413,7 @@ func (p *ParentController) StreamAudio(stopChan <-chan struct{}) {
 	defer file.Close()
 
 	// Calculate frame size for 10ms of audio (PCM16)
-	samplesPerFrame := p.sampleRate / 100 // 10ms
+	samplesPerFrame := p.sampleRate / 100              // 10ms
 	frameSize := samplesPerFrame * p.audioChannels * 2 // 2 bytes per sample for PCM16
 	frameBuf := make([]byte, frameSize)
 
@@ -446,7 +434,7 @@ func (p *ParentController) StreamAudio(stopChan <-chan struct{}) {
 			p.mu.Lock()
 			connected := p.isConnected
 			p.mu.Unlock()
-			
+
 			if !connected {
 				continue
 			}
@@ -506,8 +494,8 @@ func (p *ParentController) StreamVideo(stopChan <-chan struct{}) {
 
 	frameCount := 0
 	startTime := time.Now()
-	
-	p.logger.Printf("Starting video stream: %s codec, %dx%d@%dfps, frame size: %d bytes", 
+
+	p.logger.Printf("Starting video stream: %s codec, %dx%d@%dfps, frame size: %d bytes",
 		p.videoCodec, p.videoWidth, p.videoHeight, p.frameRate, frameSize)
 
 	for {
@@ -519,7 +507,7 @@ func (p *ParentController) StreamVideo(stopChan <-chan struct{}) {
 			p.mu.Lock()
 			connected := p.isConnected
 			p.mu.Unlock()
-			
+
 			if !connected {
 				continue
 			}
@@ -550,7 +538,7 @@ func (p *ParentController) StreamVideo(stopChan <-chan struct{}) {
 
 			frameCount++
 			if frameCount%(p.frameRate) == 0 { // Log every second
-				p.logger.Printf("Sent %d video frames (%.2f seconds) with %s codec", 
+				p.logger.Printf("Sent %d video frames (%.2f seconds) with %s codec",
 					frameCount, float64(frameCount)/float64(p.frameRate), p.videoCodec)
 			}
 		}
@@ -592,7 +580,7 @@ func main() {
 		"VP8":  true,
 		"AV1":  true,
 	}
-	
+
 	if !supportedCodecs[opts.VideoCodec] {
 		fmt.Printf("Warning: Unsupported video codec '%s'. Supported codecs: H264, VP8, AV1\n", opts.VideoCodec)
 		fmt.Println("Defaulting to H264")
@@ -654,7 +642,7 @@ func main() {
 	}()
 
 	controller.logger.Printf("Streaming started with %s codec. Press Ctrl+C to stop.", opts.VideoCodec)
-	
+
 	// Print viewer URL
 	fmt.Println("\n=====================================")
 	fmt.Printf("View stream at: https://webdemo.agora.io/basicVideoCall/index.html\n")

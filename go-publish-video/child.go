@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	flatbuffers "github.com/google/flatbuffers/go"
 	"io"
 	"log"
 	"os"
@@ -401,10 +402,8 @@ func main() {
 			}
 
 			// Extract frame data
-			frameData := make([]byte, dataLen)
-			for i := 0; i < int(dataLen); i++ {
-				frameData[i] = byte(samplePayload.Data(i))
-			}
+			// One bulk copy (the slice aliases the IPC buffer, which is reused).
+			frameData := sampleDataCopy(samplePayload)
 
 			extFrame := &agoraservice.ExternalVideoFrame{
 				Type:       agoraservice.VideoBufferRawData,
@@ -430,10 +429,8 @@ func main() {
 			}
 
 			// Extract frame data
-			frameData := make([]byte, dataLen)
-			for i := 0; i < int(dataLen); i++ {
-				frameData[i] = byte(samplePayload.Data(i))
-			}
+			// One bulk copy (the slice aliases the IPC buffer, which is reused).
+			frameData := sampleDataCopy(samplePayload)
 
 			// Propagate the parent-provided media timestamp for better A/V sync.
 			rtcConnection.PushAudioPcmData(
@@ -523,4 +520,18 @@ func cleanupAgoraResources() {
 	childLogger.Println("Cleaning up ALL Agora resources due to CLOSE command or fatal error...")
 	cleanupLocalRtcResources(true)
 	childLogger.Println("Full Agora resources cleanup attempt finished.")
+}
+
+// sampleDataCopy returns a copy of a MediaSamplePayload's data in one bulk copy.
+// The schema types the field as signed bytes, so flatbuffers generates only the
+// per-element Data(i) accessor; calling that per byte cost ~1.4M calls per 720p frame.
+func sampleDataCopy(p *ipcgen.MediaSamplePayload) []byte {
+	tab := p.Table()
+	o := flatbuffers.UOffsetT(tab.Offset(4))
+	if o == 0 {
+		return nil
+	}
+	start := tab.Vector(o)
+	n := tab.VectorLen(o)
+	return append([]byte(nil), tab.Bytes[start:start+flatbuffers.UOffsetT(n)]...)
 }
