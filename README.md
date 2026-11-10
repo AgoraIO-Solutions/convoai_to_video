@@ -189,6 +189,27 @@ The Go publisher supports H264, VP8, and AV1 via the `-videoCodec` flag.
 - **VP8**: Open source, good web compatibility
 - **AV1**: Best compression efficiency, but **requires your Agora App ID to have AV1 enabled on the Agora backend** — contact Agora support to enable it. Without backend enablement, the stream will silently fall back to H264. AV1 also has minimum SDK versions — see `go-publish-video/README.md`, which owns them.
 
+### Choosing a codec
+
+The codec is chosen per session: the platform sends `video_encoding` in the session start
+request, and your publisher should encode with that codec. Which one to request depends on the
+application:
+
+| Codec | Recommended for | Watch out for |
+| --- | --- | --- |
+| **VP8** | Apps where users mute, unmute or otherwise renegotiate often | More bitrate than H264 for the same picture; GPU encoders often do not support it, so it may need CPU encoding |
+| **AV1** | Quality-focused apps on modern clients | Encoding is expensive in real time; needs AV1 enabled on the App ID (above); older Safari devices without AV1 hardware cannot decode it |
+| **H264** | The widest reach, including older Safari and native clients | Can change colour in Chrome after a renegotiation (below) |
+
+**H264 colour shift after mute.** In Chrome, muting or unmuting renegotiates the connection
+and rebuilds the video decoder, and the rebuild can land on a different decoder (for example
+hardware before, software after). Hardware and software H264 decoders do not always interpret
+colour the same way, so skin tones and reds can shift visibly mid-call. Declaring the colour
+space correctly (see [Colour space](go-publish-video/README.md#colour-space--declare-what-the-pixels-are-or-the-picture-changes-colour))
+removes most of the difference, but a slight shift can remain on H264. VP8 and AV1 were
+measured with no change across mute in the same test, so prefer one of them where mute is a
+common action.
+
 ## Use Cases
 
 **Interactive AI Avatars**
