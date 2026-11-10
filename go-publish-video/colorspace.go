@@ -43,12 +43,13 @@ import (
 // range darkened the whole picture on the path that believed it while the
 // other path ignored it, so the mismatch got larger.
 //
-// The tuple below is (primaries 2, transfer 2, matrix 5, range 1). Matrix 5
-// (BT.470BG) and 6 (SMPTE 170M) carry the same BT.601 coefficients and were
-// measured to render identically; 5 is used because the Go SDK's own README
-// recommends exactly this tuple. Primaries and transfer stay unspecified: the
-// browsers' YUV-to-RGB conversion is driven by matrix and range, and this
-// process cannot know a source's primaries or transfer curve.
+// The tuple below is (primaries 6, transfer 6, matrix 6, range 1): SMPTE 170M,
+// which is BT.601 limited. Matrix 5 (BT.470BG) carries the same coefficients and
+// is what the Go SDK's README suggests for AV1, but it is not enough: Chrome on
+// macOS, measured 2026-11-10, renders a matrix-5 stream as BT.709 on the
+// VideoToolbox hardware decoder while its software decoder honours the tag, so
+// the mute/unmute decoder rebuild still changed the picture. With matrix 6 the
+// same hardware decoder rendered BT.601 and the rebuild changed nothing. Use 6.
 //
 // # When to override it
 //
@@ -63,21 +64,21 @@ import (
 //
 // That README ("How to Encode with AV1 and Remain Compatible with Web
 // Decoding") asks for (PrimariesId 2, TransferId 2, MatrixId 5, RangeId 1).
-// This file declares the same tuple for every codec, so there is nothing to
-// branch on. For AV1 it is also the conformant choice: the AV1 spec requires
-// 4:4:4 when matrix_coefficients is MC_IDENTITY (0), and this publisher sends
-// I420 (4:2:0), so the zero value is not merely wrong there but non-conformant.
+// This file declares BT.601 limited for every codec too, with matrix 6 rather
+// than 5 for the macOS reason above, so there is nothing to branch on. For AV1
+// a real matrix is also the conformant choice: the AV1 spec requires 4:4:4 when
+// matrix_coefficients is MC_IDENTITY (0), and this publisher sends I420 (4:2:0),
+// so the zero value is not merely wrong there but non-conformant.
 var videoColorSpace = defaultColorSpace()
 
 // defaultColorSpace is the colour space to publish when the caller has not
-// named one: BT.601 coefficients, limited range, primaries and transfer
-// unspecified. See the comment above for the measurement behind it, and why it
-// is the same for H264, VP8 and AV1.
+// named one: SMPTE 170M, i.e. BT.601 limited range. See the comment above for
+// the measurement behind it, and why it is the same for H264, VP8 and AV1.
 func defaultColorSpace() agoraservice.ColorSpaceType {
 	return agoraservice.ColorSpaceType{
 		RangeId:     1, // limited (broadcast) range
-		MatrixId:    5, // BT.470BG = BT.601 coefficients -- NOT 0, which means GBR
-		PrimariesId: 2, // unspecified
-		TransferId:  2, // unspecified
+		MatrixId:    6, // SMPTE 170M = BT.601 coefficients -- NOT 0 (GBR), and not 5: macOS hardware ignores 5
+		PrimariesId: 6, // SMPTE 170M
+		TransferId:  6, // SMPTE 170M
 	}
 }

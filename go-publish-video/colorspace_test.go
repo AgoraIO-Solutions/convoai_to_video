@@ -13,13 +13,15 @@ func TestDefaultColorSpaceDeclaresBT601Limited(t *testing.T) {
 	if cs.MatrixId == 0 {
 		t.Fatalf("matrix 0 means GBR, and on AV1 is not even conformant for 4:2:0: %+v", cs)
 	}
-	if cs.MatrixId != 5 && cs.MatrixId != 6 {
-		t.Fatalf("matrix %d is not BT.601 (5 = BT.470BG, 6 = SMPTE 170M): %+v", cs.MatrixId, cs)
+	if cs.MatrixId != 6 {
+		// 5 (BT.470BG) has the same coefficients but Chrome's macOS hardware decoder
+		// does not apply it; 6 (SMPTE 170M) it does. Measured 2026-11-10.
+		t.Fatalf("matrix %d: must be 6 (SMPTE 170M), the one label every decoder applies as BT.601: %+v", cs.MatrixId, cs)
 	}
 	if cs.RangeId != 1 {
 		t.Fatalf("range %d: I420 from libyuv/ffmpeg defaults is limited range (1): %+v", cs.RangeId, cs)
 	}
-	if cs.PrimariesId != 2 || cs.TransferId != 2 {
-		t.Fatalf("primaries/transfer should stay unspecified (2): %+v", cs)
+	if cs.PrimariesId != 6 || cs.TransferId != 6 {
+		t.Fatalf("primaries/transfer should be SMPTE 170M (6), the set that was validated end to end: %+v", cs)
 	}
 }

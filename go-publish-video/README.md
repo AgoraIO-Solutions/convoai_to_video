@@ -125,9 +125,9 @@ extFrame := &agoraservice.ExternalVideoFrame{
     Timestamp: timestampMs,
     ColorSpace: agoraservice.ColorSpaceType{
         RangeId:     1, // limited (broadcast) range
-        MatrixId:    5, // BT.601 coefficients (BT.470BG) -- NOT 0, which means GBR
-        PrimariesId: 2, // unspecified
-        TransferId:  2, // unspecified
+        MatrixId:    6, // SMPTE 170M = BT.601 coefficients -- NOT 0, which means GBR
+        PrimariesId: 6, // SMPTE 170M
+        TransferId:  6, // SMPTE 170M
     },
 }
 rtcConnection.PushVideoFrame(extFrame)
@@ -147,6 +147,11 @@ rebuild changes nothing visible. Declaring BT.709 instead moved nothing (the dat
 not 709), and declaring full range darkened the whole picture on the path that
 believed it — both measured.
 
+**Why matrix 6 and not 5.** Both carry the BT.601 coefficients, but Chrome on macOS applies only
+matrix 6: a matrix-5 stream was rendered as BT.709 by the VideoToolbox hardware decoder and as
+BT.601 by the software decoder, so the mute/unmute decoder rebuild still changed the picture; with
+matrix 6 the hardware decoder rendered BT.601 and nothing moved (measured 10 Nov 2026).
+
 If your frames genuinely are something else — Y'CbCr you converted yourself with
 BT.709 coefficients, or full-range data — declare that. The declaration must match the
 data, not the resolution. Declaring a matrix the data does not have is the one way this
@@ -162,7 +167,7 @@ What goes wrong with the zero value differs by codec, and both were measured in 
 The publisher logs what it declared, so you can check without a wire probe:
 
 ```
-Declared colour space: matrix=5 range=1 primaries=2 transfer=2 (codec=H264; ...)
+Declared colour space: matrix=6 range=1 primaries=6 transfer=6 (codec=H264; ...)
 ```
 
 Override with `-colorMatrix` / `-colorRange` / `-colorPrimaries` / `-colorTransfer`,
@@ -173,8 +178,8 @@ or the `AVATAR_COLOR_*` environment variables.
 The Go SDK's own README asks for `(PrimariesId 2, TransferId 2, MatrixId 5, RangeId 1)`
 for AV1 and says web decoding "will not work" without it. The failure it describes is
 almost certainly the zero value — matrix 0, the non-conformant case above. This
-publisher now declares that same tuple for every codec, so there is nothing to branch
-on and nothing to try separately for AV1.
+publisher declares BT.601 limited for every codec, with matrix 6 rather than 5 for the
+macOS reason above, so there is nothing to branch on and nothing to try separately for AV1.
 
 The same SDK note adds that with RTC SDK `tag=163`, a non-nil `MetadataBuffer` carrying
 SEI also stops the web client decoding AV1. This publisher never sets one. Unlike
