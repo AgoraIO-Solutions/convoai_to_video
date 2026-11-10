@@ -197,9 +197,13 @@ application:
 
 | Codec | Recommended for | Watch out for |
 | --- | --- | --- |
-| **VP8** | Apps where users mute, unmute or otherwise renegotiate often | More bitrate than H264 for the same picture; GPU encoders often do not support it, so it may need CPU encoding |
-| **AV1** | Quality-focused apps on modern clients | Encoding is expensive in real time; needs AV1 enabled on the App ID (above); older Safari devices without AV1 hardware cannot decode it |
+| **AV1** | The default choice where your viewers are on Chrome, Edge, Firefox or recent Apple devices: best picture per bit, and no colour change across mute | Needs AV1 enabled on the App ID (above); older Safari devices without AV1 hardware cannot decode it |
+| **VP8** | Viewers that cannot decode AV1, where mute or renegotiation is common | Noticeably more CPU to encode and more bitrate than H264 for the same picture |
 | **H264** | The widest reach, including older Safari and native clients | Can change colour in Chrome after a renegotiation (below) |
+
+Measured with this publisher on a 4-core server encoding 720p at 30 fps and 2.5 Mbps: H264 and
+AV1 both held 30 fps, with AV1 using only slightly more CPU than H264. VP8 used roughly twice the
+CPU of either and fell short of 30 fps.
 
 **H264 colour shift after mute.** In Chrome, muting or unmuting renegotiates the connection
 and rebuilds the video decoder, and the rebuild can land on a different decoder (for example
