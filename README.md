@@ -205,6 +205,18 @@ Measured with this publisher on a 4-core server encoding 720p at 30 fps and 2.5 
 AV1 both held 30 fps, with AV1 using only slightly more CPU than H264. VP8 used roughly twice the
 CPU of either and fell short of 30 fps.
 
+**Set the codec on every connection.** `SetVideoEncoderConfiguration` belongs to one
+`RtcConnection`, not to the process or the SDK service. A publisher that serves several sessions
+from one process, with a new connection each, must call it on each connection, before
+`PublishVideo`. Called once, only the first session gets the requested codec: every later
+connection encodes the SDK default, H264, whatever `video_encoding` asked for. This publisher
+avoids it by running one child process per session.
+
+**Check what is really being encoded.** `OnLocalVideoTrackStatistics` reports
+`LocalVideoTrackStats.EncoderType`, which this publisher logs as `encoder_type` in its
+`VIDEO_STATS` line every two seconds. It uses its own numbers, not `VideoCodecType`'s: VP8 = 1,
+H264 = 3, AV1 = 8.
+
 **H264 colour shift after mute.** In Chrome, muting or unmuting renegotiates the connection
 and rebuilds the video decoder, and the rebuild can land on a different decoder (for example
 hardware before, software after). Hardware and software H264 decoders do not always interpret

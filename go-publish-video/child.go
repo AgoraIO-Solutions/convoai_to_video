@@ -315,6 +315,21 @@ func main() {
 	}
 
 	rtcConnection.RegisterObserver(observer)
+
+	// Publisher-side video stats every ~2 s: shows whether the SDK lowers the encoder's
+	// target bitrate, resolution or frame rate when the network degrades.
+	var lastStatsLog time.Time
+	rtcConnection.RegisterLocalUserObserver(&agoraservice.LocalUserObserver{
+		OnLocalVideoTrackStatistics: func(_ *agoraservice.LocalUser, st *agoraservice.LocalVideoTrackStats) {
+			if st == nil || time.Since(lastStatsLog) < 2*time.Second {
+				return
+			}
+			lastStatsLog = time.Now()
+			childLogger.Printf("VIDEO_STATS target=%dkbps media=%dkbps total=%dkbps encode=%dx%d@%dfps input=%dfps encoded=%d uplink_cost=%dms encoder_type=%d",
+				st.TargetMediaBitrateBps/1000, st.MediaBitrateBps/1000, st.TotalBitrateBps/1000,
+				st.Width, st.Height, st.EncodeFrameRate, st.InputFrameRate, st.FramesEncoded, st.UplinkCostTimeMs, st.EncoderType)
+		},
+	})
 	childLogger.Println("Agora RtcConnection created and observer registered.")
 
 	// Add delay before connect to let SDK finish initialization
