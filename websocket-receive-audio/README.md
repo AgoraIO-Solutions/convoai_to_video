@@ -197,6 +197,32 @@ ran **3.8x to 17x faster than real time**, and on a 40-word reply 41.2 s of audi
 avatar has finished speaking, and it is not a cue to return to idle. Your own playout position
 is the only thing that knows when speech ends.
 
+#### Publishing audio into RTC
+
+How audio arrives is not how it should leave. With a text-to-speech pipeline it usually arrives
+many times faster than real time; with a speech-to-speech model it can arrive at **only real
+time**, a few hundred milliseconds ahead of playback. Network jitter on the WebSocket then
+reaches your publisher directly. If you publish frames as they arrive, every late packet becomes
+a gap the caller hears as a click.
+
+Implementations **SHOULD**:
+
+1. **Publish on your own clock**, in fixed 10 ms or 20 ms frames, close to real time. Never
+   publish a frame because it just arrived.
+2. **Hold a small delay before the first frame** of a segment, about 60-100 ms, so a slightly
+   late packet is already in hand when it is needed.
+3. **Grow the delay when you run out.** If the buffer empties mid-segment, wait for the next
+   audio and carry on from where you stopped; do not skip ahead to catch up. The wait becomes
+   extra delay, sized to the shortfall you just saw plus a small margin.
+4. **Keep that delay for the rest of the session.** Every later segment starts with the delay
+   built up so far, so a jittery connection settles after one or two underruns instead of
+   glitching on every reply. Cap it (about 1-2 s) so latency stays bounded. Optionally let it
+   shrink very slowly over long clean stretches, between segments only.
+5. **Do not fill a mid-segment gap with silence.** The receiving client's own jitter buffer
+   conceals a short late gap better than an inserted hole in a word does.
+
+`voice_interrupt` still discards everything buffered and playing; the built-up delay is kept.
+
 ### 4. Voice Interrupt Command
 
 Immediately interrupts any ongoing avatar speech. 
