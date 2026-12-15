@@ -199,11 +199,10 @@ is the only thing that knows when speech ends.
 
 #### Publishing audio into RTC
 
-How audio arrives is not how it should leave. With a text-to-speech pipeline it usually arrives
-many times faster than real time; with a speech-to-speech model it can arrive at **only real
-time**, a few hundred milliseconds ahead of playback. Network jitter on the WebSocket then
-reaches your publisher directly. If you publish frames as they arrive, every late packet becomes
-a gap the caller hears as a click.
+Audio may arrive in bursts, faster than real time, or close to real time, and its timing on the
+WebSocket is never even. Publish on your own real-time clock rather than as audio arrives. When
+the buffer runs out, increase the delay and keep it, so after one or two underruns the glitches
+stop.
 
 Implementations **SHOULD**:
 
