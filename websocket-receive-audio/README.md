@@ -514,8 +514,20 @@ here. There is no separate command for either, and none is needed.
 | absent | **immediately** |
 
 Sent between the segment's `voice` frames and its `voice_end`; the id is authoritative.
-Discarded with its segment on `voice_interrupt`. Granularity is the segment — there is no
-offset within one.
+Discarded with its segment on `voice_interrupt`.
+
+**Optional offset within the segment.** When the speech engine reports word timings, an
+in-segment action written mid-sentence also carries `offset_ms`: milliseconds from the start of
+the segment's first spoken word to the start of the word it was written before.
+
+```json
+{"type":"action","action":"nod","offset_ms":987}
+```
+
+Perform it that far into the segment's playback. Such an action arrives after the segment's
+audio has started, which is why it needs the offset. Without `offset_ms`, act when the segment
+begins playing, as above. The offset is only as fine as the speech engine's timings: some
+report a chunk of several words at once.
 
 Actions can be triggered in three ways. The first two belong to a specific line of speech and
 carry a `segment_id`; the third does not.

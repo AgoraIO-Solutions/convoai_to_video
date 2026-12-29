@@ -58,6 +58,10 @@
   `segment_id` is acted on when that segment begins playing, one without it immediately
 - action triggers: inline LLM text, developer `speak`/RTM text, or the built-in
   `perform_gesture` tool; see `websocket-receive-audio/README.md` for configuration
+- an in-segment action may carry `offset_ms` (from word timings): perform it that far into
+  the segment's playback
+- Anam keeps its own session setup and spells a few things differently (`sample_rate`,
+  `voice_end` before `voice_interrupt`, no auth header); see `anam/README.md`
 
 ## Output Behavior In The Mock Receiver
 

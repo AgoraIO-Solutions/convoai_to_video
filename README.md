@@ -114,6 +114,12 @@ Three things are worth reading before you implement any of it:
 covers the frame, both ways an action is triggered with a worked example of each, and the
 configuration that drives them.
 
+## Vendor dialects
+
+**[Anam](./anam/README.md)** keeps its own session setup and a few differences of spelling on
+the wire (`sample_rate`, `voice_end` before `voice_interrupt`), and otherwise receives the frames
+documented here, `segment_id` and `special` included.
+
 ## Testing
 
 No unit-test suite is included. The Python scripts provide manual checks;
