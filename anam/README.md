@@ -106,7 +106,7 @@ ConvoAI connects to the returned address with **no** `Authorization` header, the
 }
 ```
 
-After the first `init` of a session, audio is held for 500 ms. A reconnect does not wait again.
+After every `init`, on the first connection and on each reconnect, audio is held for 500 ms.
 
 ### 4. Stop
 
