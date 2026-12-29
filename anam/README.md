@@ -196,8 +196,8 @@ The message kind is read from `type`, or from `command` when `type` is absent.
 ## Reconnection
 
 If the WebSocket drops, ConvoAI reconnects to the same address, waiting 1 s for the first four
-attempts and then backing off up to 10 s. After 3 failed connects in a row it creates a new
-streaming session with the same session token and connects to that. It gives up after 15
+attempts and then backing off up to 10 s. After 3 failed connects in a row it kills that
+session and creates a new streaming session with the same session token, then connects to that. It gives up after 15
 attempts.
 
 A failure whose message contains `Failed to connect to media server` or `Connection refused`
