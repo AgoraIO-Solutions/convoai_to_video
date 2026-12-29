@@ -36,7 +36,7 @@ Content-Type: application/json
 ```json
 {
   "personaConfig": {
-    "avatarId": "edf6fdcb-acab-44b8-b974-ded72665ee26",
+    "avatarId": "<anam avatar id>",
     "avatarModel": "cara-4"
   },
   "environment": {
@@ -91,7 +91,7 @@ ConvoAI connects to the returned address with **no** `Authorization` header, the
   "command": "init",
   "event_id": "8a5c1f9e-2b47-4d0e-9a61-3f1d2c7b8e40",
   "session_id": "<sessionId>",
-  "avatar_id": "edf6fdcb-acab-44b8-b974-ded72665ee26",
+  "avatar_id": "<anam avatar id>",
   "quality": "high",
   "version": "1.0",
   "video_encoding": "H264",
