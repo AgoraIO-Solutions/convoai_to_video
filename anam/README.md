@@ -6,8 +6,9 @@ differences of spelling. This page lists every difference. Anything it does not 
 the generic protocol describes, and that document is the reference for `voice`, `voice_end`,
 segment queueing and `special`.
 
-> **Status:** preview. Applies once ConvoAI runs Anam on its generic avatar engine; until then
-> Anam receives the same frames without `segment_id` and without `special`.
+> **Status:** preview. Applies once ConvoAI runs Anam on its generic avatar engine. Until then
+> Anam gets the previous behaviour: no `segment_id`, no `special`, 8-bit audio labelled `PCM16`,
+> the 500 ms hold after the first `init` only, and a replaced session is not killed first.
 
 ## At a glance
 
@@ -26,6 +27,9 @@ segment queueing and `special`.
 ## Session setup
 
 ### 1. Session token
+
+`{anam_base_url}` is `https://api.anam.ai/v1`; a join cannot change it. Every request below
+also sends `Accept: application/json` and times out after 30 s.
 
 ```
 POST {anam_base_url}/auth/session-token
@@ -64,7 +68,7 @@ Content-Type: application/json
 | `personaConfig.avatarModel` | only when the caller sets `avatar_model` |
 | `personaConfig.*` (others) | whatever the caller puts in `avatar.params.persona`, unchanged; it cannot overwrite `avatarId` or `avatarModel` |
 | `agoraSettings.width`, `height` | only when the caller sets both `video_width` and `video_height` |
-| `agoraSettings.*` (others) | any `avatar.params` key ConvoAI does not consume, unchanged; it cannot overwrite a field above |
+| `agoraSettings.*` (others) | any `avatar.params` key ConvoAI does not consume, unchanged; it cannot overwrite a field above, and `width`/`height` cannot be passed this way |
 | `cluster`, `pod` | only when set |
 
 Expected answer: `{"sessionToken": "..."}`.
@@ -79,12 +83,13 @@ Content-Type: application/json
 {}
 ```
 
-Expected answer: `{"sessionId": "...", "websocketAddress": "wss://..."}`. `websocket_address`
-is accepted in place of `websocketAddress`.
+Expected answer: `{"sessionId": "...", "websocketAddress": "wss://..."}`. `sessionId` is
+required. `websocket_address` is also accepted, and wins if both are present.
 
 ### 3. WebSocket
 
-ConvoAI connects to the returned address with **no** `Authorization` header, then sends:
+ConvoAI connects to the returned address with **no** `Authorization` header, no extra headers
+and no subprotocol (open timeout 30 s, close timeout 10 s), then sends:
 
 ```json
 {
@@ -106,7 +111,13 @@ ConvoAI connects to the returned address with **no** `Authorization` header, the
 }
 ```
 
-After every `init`, on the first connection and on each reconnect, audio is held for 500 ms.
+After every `init`, on the first connection and on each reconnect, audio, `voice_end` and
+in-segment `special` frames are held for 500 ms. Heartbeats, conversation `state` frames and
+gestures from a tool call are not held and may arrive within those 500 ms.
+
+If the first connection has not completed `init` and the 500 ms within 10 s, the developer is
+told (error -1008, "WebSocket connection timeout", reported twice); ConvoAI keeps trying to
+connect.
 
 ### 4. Stop
 
@@ -137,10 +148,11 @@ the new session is created.
 ```
 
 Identical to the generic [`voice`](../websocket-receive-audio/README.md#2-voice-command) except
-that the sample rate is **`sample_rate`**. Audio is 16-bit PCM, mono, at the rate in
-`sample_rate` — 24000 unless the caller set another `sample_rate` in `avatar.params`. Audio
-arriving from the TTS at a different rate is still sent, at its own rate and labelled with it,
-and the caller is told once per reply.
+that the sample rate is **`sample_rate`**. `encoding` is `PCM16` (`PCM8` if the speech engine
+produces 8-bit audio). `sample_rate` is always the audio's actual rate. ConvoAI expects 24000,
+or the `sample_rate` the caller set in `avatar.params`; audio at a different rate is still
+sent, labelled with its own rate, and the developer is told once per reply. By default each
+`voice` carries one frame from the speech engine; `max_audio_chunk_ms` caps its length.
 
 ### `voice_end`
 
@@ -155,6 +167,8 @@ and the caller is told once per reply.
 As the generic [`voice_end`](../websocket-receive-audio/README.md#3-voice-end-command): it
 closes the segment named by `segment_id` and means no more audio is coming for it, not that
 playback has finished. It is sent after that segment's last `voice` frame, never ahead of one.
+A segment can close without any `voice` frame (a reply that produced no audio); treat it as
+empty.
 
 ### Interrupt: `voice_end` then `voice_interrupt`
 
@@ -166,7 +180,8 @@ playback has finished. It is sent after that segment's last `voice` frame, never
 Anam receives a `voice_end` immediately before every `voice_interrupt`. It names the segment
 being cancelled, or has no `segment_id` when no segment was open. The `voice_interrupt` is the
 instruction: stop and discard everything queued and playing. Audio sent after it belongs to a
-new segment.
+new segment. An interrupt that happens while the WebSocket is reconnecting, or within the 500 ms
+after `init`, is not sent; what was queued for Anam is dropped on ConvoAI's side.
 
 ### `special`
 
@@ -188,32 +203,46 @@ The message kind is read from `type`, or from `command` when `type` is absent.
 
 | Kind | Effect |
 | --- | --- |
-| `error` | reported to the developer as error -1008, with Anam's `message` and its `code` as the vendor code |
+| `error` | reported to the developer as error -1008, with Anam's `message` and its `code` (`unknown` if absent) as the vendor code; the socket stays open |
 | `session_started`, `session_ended` (with `reason`) | logged |
 | `heartbeat_ack` | ignored |
-| anything else | ignored |
+| other JSON objects | ignored |
+| text that is not JSON | reported to the developer as error -1004 |
+
+A refused HTTP request (session token, streaming session or kill) is reported as error -1006,
+with Anam's JSON `message`, and its `code` as the vendor code (the HTTP status when there is no
+`code` or the body is not JSON). A failed session token is also reported as -1007, a failed
+streaming session as -1008, and a failed kill when the agent leaves as -1009. A failed kill of a
+session being replaced is only logged.
 
 ## Reconnection
 
-If the WebSocket drops, ConvoAI reconnects to the same address, waiting 1 s for the first four
-attempts and then doubling up to 10 s, with ±20% jitter. After 3 failed connects in a row it
-kills that session and creates a new streaming session with the same session token, then
-connects to that; if creating it fails from the 6th attempt on, it waits 30 s before the next
-attempt. It gives up after 15 attempts.
+If an open WebSocket drops, ConvoAI reconnects to the same address at once and sends `init`
+again. Only a failed connect waits, and failures are counted until a connect succeeds:
+
+- after failed connects 1–4 it waits 1 s; from the 5th, 1, 2, 4, 8, then 10 s, each ±20%;
+- from the 3rd failed connect on, before each retry it kills the current session and creates a
+  new streaming session with the same session token, then connects to the new address; if the
+  kill fails it still creates the new one; if creating it fails, it retries the previous address,
+  and from the 6th failure on it waits 30 s instead of the delay above;
+- on the 15th failed connect in a row it stops and the developer is told (error -1003).
 
 A failure whose message contains `Failed to connect to media server` or `Connection refused`
-is handled apart from that count: ConvoAI waits 8 s and retries the same address, without
-creating a new session and without giving up.
+waits 8 s and retries the same address. It still counts toward the 15, but on its own never
+creates a new session or gives up.
 
 ## Configuration
 
 The developer sets these in `avatar.params` of the agent's join request. ConvoAI fills the Agora
-channel, uid and token itself.
+app id and channel; the developer supplies the avatar's own Agora uid and token.
 
 | Key | Default | Use |
 | --- | --- | --- |
 | `api_key` | required | Anam API key |
 | `avatar_id` | required | `personaConfig.avatarId` |
+| `agora_uid` | required | the avatar's Agora uid: `agoraSettings.uid`, `init.agora_settings.uid` |
+| `agora_token` | | the RTC token for that uid: `agoraSettings.token`, `init.agora_settings.token` |
+| `agora_appid`, `agora_channel` | from the join | `appId`/`app_id`, `channel` |
 | `avatar_model` | | `personaConfig.avatarModel` |
 | `persona` | | merged into `personaConfig` |
 | `quality` | `high` | `agoraSettings.quality`, `init.quality` |
@@ -221,11 +250,13 @@ channel, uid and token itself.
 | `video_width`, `video_height` | | set together, or neither |
 | `activity_idle_timeout` | `120` | seconds |
 | `sample_rate` | `24000` | `agoraSettings.audioSampleRate`; the rate audio is expected at |
-| `enable_string_uid` | `false` | |
+| `enable_string_uid` | the agent's `enable_string_uid` | `agoraSettings.enableStringUids`, `init.agora_settings.enable_string_uid` |
 | `anam_cluster`, `anam_pod` | | `cluster`, `pod` |
 | `actions`, `action_patterns`, `action_after_audio` | | gestures: see [what the caller configures](../websocket-receive-audio/README.md#what-the-caller-configures) |
 | `send_transcript`, `send_state` | `false` | the transcript and state `special` frames |
-| `max_audio_chunk_ms`, `update_url` | | ConvoAI engine settings; not forwarded |
+| `max_audio_chunk_ms` | `0` | longest `voice` frame in ms; 0 sends each speech-engine frame as one `voice` |
+| `update_url` | | optional: an `api.anam.ai` URL containing `{session_id}`; mid-call avatar changes declared in `actions` are POSTed there with the API key |
+| `anam_base_url`, `dump`, `dump_path` | | ignored |
 | any other key | | forwarded unchanged into `agoraSettings` |
 
 ## When `voice_end` arrives

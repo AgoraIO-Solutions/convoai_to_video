@@ -177,7 +177,7 @@ boundary, not a playback instruction: it must not stop or discard audio.
 
 #### Segment Queueing
 
-A **segment** is one run of `voice` frames terminated by a `voice_end`.
+A **segment** is one run of `voice` frames terminated by a `voice_end` (the run can be empty).
 Implementations **MUST**:
 
 1. Queue segments and play them in arrival order. A `voice` frame arriving while an earlier
@@ -428,13 +428,16 @@ The model produces:
 You receive, in this order:
 
 ```json
-{"command":"special","content":"{\"type\":\"action\",\"action\":\"wave\"}","segment_id":"seg-7f3a1c","event_id":"cd3c81e6"}
 {"command":"voice","audio":"<base64 PCM of \"Hello there!\">","segment_id":"seg-7f3a1c","event_id":"9232d7d3"}
+{"command":"special","content":"{\"type\":\"action\",\"action\":\"wave\"}","segment_id":"seg-7f3a1c","event_id":"cd3c81e6"}
 {"command":"voice_end","segment_id":"seg-7f3a1c","event_id":"3593eb34"}
 ```
 
-The action carries the **same `segment_id` as the audio it belongs to**, and arrives before it,
-so you can hold it with the audio rather than play it against whatever is on screen now.
+The action carries the **same `segment_id` as the audio it belongs to**. By default it is sent
+just after its segment's first `voice` frame, so an avatar that is idle does not start a gesture
+that the arriving speech then cuts off. With `action_after_audio: false` it is sent as soon as it
+is parsed, usually before the audio, and you hold it with the audio rather than play it against
+what is on screen now.
 
 **A tool call.** The model calls a function instead of writing in its reply. That action is a
 live instruction, tied to no utterance, so it arrives with **no `segment_id`** — act on it
@@ -513,7 +516,7 @@ here. There is no separate command for either, and none is needed.
 | present | when that segment **begins playing** — it may be queued behind other speech |
 | absent | **immediately** |
 
-Sent between the segment's `voice` frames and its `voice_end`; the id is authoritative.
+Sent before the segment's `voice_end`; the id is authoritative.
 Discarded with its segment on `voice_interrupt`.
 
 **Optional offset within the segment.** When the speech engine reports word timings, an
